@@ -1,0 +1,375 @@
+%% Closing and Clearing Everything:
+clc;
+clear;
+close all
+%% Constant Values:
+
+Re = 6371e3;                    % Earth radius (m)
+mu = 3.986004418e14;            % Earth gravitational parameter (m^3/s^2)=(G*Me)
+Cd = 2.2;                       % Drag coefficient
+
+%% Cubesat Parameters:
+
+mass     = 4;                   % kg
+A_before = 0.05;                % m^2  (stowed)
+A_after  = 45;                  % m^2  (deployed sail)
+
+%% Initial Orbit:
+
+h0      = 220e3;                % Initial altitude (m)
+r0      = Re + h0;
+v0      = sqrt(mu / r0);        % Circular orbit speed (m/s)
+T_orbit = 2*pi * sqrt(r0^3/mu); % Orbital period (s)
+
+%% Simulation Settings:
+
+dt      = 2;                    % Time step (s)
+T_total = 400000;               % Max simulation time (s)
+N       = floor(T_total / dt);
+
+deploy_time   = T_orbit;        % Deploy sail after one full orbit
+reentry_alt   = 120e3;          % Reentry begins (m)
+area_zero_alt = 30e3;           % Area = 0 AT this altitude (m)
+
+%% Initial State:
+
+state = [r0; 0; 0; v0];        % [x; y; vx; vy]
+
+trajectory = zeros(N, 2);
+altitude   = zeros(N, 1);
+time_log   = zeros(N, 1);
+vel_log    = zeros(N, 1);
+area_log   = zeros(N, 1);
+
+%% Figure:
+
+figure('Color', 'k', 'Position', [100 80 950 750]);
+
+%% Main Simulation loop:
+
+k_final       = N;
+deploy_factor = 0;
+
+for k = 1:N
+
+    %% Extract current state:
+    x  = state(1);
+    y  = state(2);
+    vx = state(3);
+    vy = state(4);
+
+    r_vec = [x; y];
+    v_vec = [vx; vy];
+
+    r   = norm(r_vec);
+    v   = norm(v_vec);
+    alt = r - Re;               % altitude in (m)
+
+    t_now = k * dt;
+
+    %% Phase & area logic:
+
+    if t_now < deploy_time
+        phase         = 1;
+        A             = A_before;
+        deploy_factor = 0;
+
+    elseif alt > reentry_alt
+        phase         = 2;
+        A             = A_after;
+        deploy_factor = min((t_now - deploy_time) / 120, 1);
+
+    elseif alt > area_zero_alt
+        phase = 3;
+      
+        frac          = (alt - area_zero_alt) / (reentry_alt - area_zero_alt);
+        frac          = max(frac, 0);          % never negative
+        A             = A_after * frac;
+        deploy_factor = frac;
+
+    else
+      
+        phase         = 3;                     % keep reentry visuals active
+        A             = 0;
+        deploy_factor = 0;
+
+        %% Store final zero-area step:
+        trajectory(k, :) = [x, y];
+        altitude(k)      = alt / 1000;
+        time_log(k)      = t_now;
+        vel_log(k)       = v / 1000;
+        area_log(k)      = 0;                 
+
+        clf; hold on; axis equal; grid on;
+        set(gca, 'Color','k','XColor','none','YColor','none', ...
+                 'GridColor',[0.20 0.20 0.20],'GridAlpha',0.35);
+
+        title('CUBESAT DRAG SAIL DEORBIT  |  REENTRY — SAIL COLLAPSED', ...
+              'Color',[1 0.5 0],'FontSize',13,'FontWeight','bold');
+
+        theta = linspace(0,2*pi,500);
+        xe = Re*cos(theta); ye = Re*sin(theta);
+        fill(xe/1000, ye/1000, [0.00 0.18 0.72], 'EdgeColor','none');
+        fill(1.022*xe/1000, 1.022*ye/1000, [0.15 0.50 1.00], ...
+             'FaceAlpha',0.09,'EdgeColor','none');
+        fill(1.048*xe/1000, 1.048*ye/1000, [0.20 0.62 1.00], ...
+             'FaceAlpha',0.04,'EdgeColor','none');
+
+        plot(trajectory(1:k,1)/1000, trajectory(1:k,2)/1000, 'y','LineWidth',1.6);
+
+        sat_x = x/1000; sat_y = y/1000;
+        scatter(sat_x, sat_y, 2600, [1.0 0.0 0.0], 'filled','MarkerFaceAlpha',0.55);
+
+        rectangle('Position',[sat_x-60, sat_y-60, 120, 120], ...
+                  'FaceColor',[1.0 0.20 0.0],'EdgeColor','w','LineWidth',2);
+
+        px = -8300;
+        text(px, 8500, sprintf('Altitude : %7.1f km',   alt/1000), ...
+             'Color',[1 0.55 0],'FontSize',12,'FontName','Courier');
+        text(px, 7750, sprintf('Velocity : %7.3f km/s', v/1000),   ...
+             'Color',[1 0 0],   'FontSize',12,'FontName','Courier');
+        text(px, 7000, sprintf('Area     : %7.2f m^2',  0),        ...
+             'Color',[1 0.2 0.2],'FontSize',12,'FontName','Courier');
+
+        text(px, 6200, 'SAIL AREA:', 'Color','w','FontSize',9,'FontName','Courier');
+        bar_w = 1500; bar_h = 200;
+        rectangle('Position',[px, 5800, bar_w, bar_h], ...
+                  'FaceColor',[0.12 0.12 0.12],'EdgeColor','w','LineWidth',1);
+        text(px+bar_w/2, 5800+bar_h/2, '0.0%', ...
+             'Color','w','FontSize',9,'HorizontalAlignment','center', ...
+             'VerticalAlignment','middle','FontName','Courier');
+
+        text(0,-7500,'CUBESAT FALLING TOWARD EARTH', ...
+             'Color','y','FontSize',14,'FontWeight','bold', ...
+             'HorizontalAlignment','center');
+
+        xlim([-8500 8500]); ylim([-8500 8500]);
+        drawnow;
+
+        fprintf('\n=====================================\n');
+        fprintf(' SAIL AREA = 0  ->  SIMULATION STOPPED\n');
+        fprintf(' Altitude  : %.2f km\n', alt/1000);
+        fprintf(' Velocity  : %.3f km/s\n', v/1000);
+        fprintf('=====================================\n');
+        k_final = k;
+        break;
+    end
+
+    %% Atmospheric density:
+    alt_c = max(alt, 0);
+    if alt > 150e3
+        rho = 8e-10 * exp(-(alt - 150e3) / 35000);
+    else
+        rho = 1.225 * exp(-alt_c / 7000);
+    end
+    rho = max(rho, 1e-12);
+
+    %% RK4 integration:
+    k1 = deriv_fn(state,              mu, Cd, A, mass, Re);
+    k2 = deriv_fn(state + dt/2 * k1, mu, Cd, A, mass, Re);
+    k3 = deriv_fn(state + dt/2 * k2, mu, Cd, A, mass, Re);
+    k4 = deriv_fn(state + dt   * k3, mu, Cd, A, mass, Re);
+    state = state + (dt/6) * (k1 + 2*k2 + 2*k3 + k4);
+
+    %% Store data:
+    trajectory(k, :) = [state(1), state(2)];
+    altitude(k)      = alt / 1000;
+    time_log(k)      = t_now;
+    vel_log(k)       = v / 1000;
+    area_log(k)      = A;
+
+    %% Visualise every 8 steps:
+    if mod(k, 8) == 0
+
+        clf; hold on; axis equal; grid on;
+        set(gca, 'Color','k','XColor','none','YColor','none', ...
+                 'GridColor',[0.20 0.20 0.20],'GridAlpha',0.35);
+
+        switch phase
+            case 1
+                title_str = 'CUBESAT DRAG SAIL DEORBIT  |  PRE-DEPLOYMENT';
+                t_col = [0.75 0.75 0.75];
+            case 2
+                title_str = 'CUBESAT DRAG SAIL DEORBIT  |  SAIL DEPLOYED';
+                t_col = [0.20 1.00 0.20];
+            case 3
+                title_str = 'CUBESAT DRAG SAIL DEORBIT  |  REENTRY — SAIL COLLAPSING';
+                t_col = [1.00 0.50 0.00];
+            otherwise
+                title_str = 'CUBESAT DRAG SAIL DEORBIT';
+                t_col = [1 1 1];
+        end
+        title(title_str,'Color',t_col,'FontSize',13,'FontWeight','bold');
+
+        theta = linspace(0,2*pi,500);
+        xe = Re*cos(theta); ye = Re*sin(theta);
+        fill(xe/1000, ye/1000, [0.00 0.18 0.72],'EdgeColor','none');
+        fill(1.022*xe/1000, 1.022*ye/1000, [0.15 0.50 1.00], ...
+             'FaceAlpha',0.09,'EdgeColor','none');
+        fill(1.048*xe/1000, 1.048*ye/1000, [0.20 0.62 1.00], ...
+             'FaceAlpha',0.04,'EdgeColor','none');
+
+        if k > 1
+            plot(trajectory(1:k,1)/1000, trajectory(1:k,2)/1000, ...
+                 'y','LineWidth',1.6);
+        end
+
+        sat_x = x/1000; sat_y = y/1000;
+
+        if phase == 3
+            heat = 1 - deploy_factor;
+            scatter(sat_x, sat_y, 800+heat*1800, [1.0, 0.35*(1-heat), 0.0], ...
+                    'filled','MarkerFaceAlpha',0.18+heat*0.38);
+        end
+
+        cube_size = 120;
+        if phase == 3
+            body_col = [1.0, 0.20+0.55*(1-deploy_factor), 0.0];
+        else
+            body_col = [0.90 0.10 0.10];
+        end
+        if alt > 0
+            rectangle('Position',[sat_x-cube_size/2, sat_y-cube_size/2, cube_size, cube_size], ...
+                      'FaceColor',body_col,'EdgeColor','w','LineWidth',2);
+        end
+
+        if phase >= 2 && deploy_factor > 0.005
+            sail_size = 450 * deploy_factor;
+            arm_col = [deploy_factor, deploy_factor, deploy_factor];
+            plot([sat_x, sat_x+sail_size],[sat_y, sat_y],'Color',arm_col,'LineWidth',2.5);
+            plot([sat_x, sat_x-sail_size],[sat_y, sat_y],'Color',arm_col,'LineWidth',2.5);
+            plot([sat_x, sat_x],[sat_y, sat_y+sail_size],'Color',arm_col,'LineWidth',2.5);
+            plot([sat_x, sat_x],[sat_y, sat_y-sail_size],'Color',arm_col,'LineWidth',2.5);
+            sx = [sat_x-sail_size, sat_x+sail_size, sat_x+sail_size, sat_x-sail_size];
+            sy = [sat_y-sail_size, sat_y-sail_size, sat_y+sail_size, sat_y+sail_size];
+            fill(sx,sy,'g','FaceAlpha',0.28*deploy_factor, ...
+                 'EdgeColor',[0,deploy_factor*0.85,0],'LineWidth',1.8);
+            if phase == 2
+                text(sat_x, sat_y+sail_size+280, 'DRAG SAIL DEPLOYED', ...
+                     'Color',[0.20 1.00 0.20],'FontWeight','bold', ...
+                     'HorizontalAlignment','center','FontSize',10);
+            else
+                text(sat_x, sat_y+sail_size+280, ...
+                     sprintf('SAIL COLLAPSING  %.0f%%', deploy_factor*100), ...
+                     'Color',[1.00 0.50 0.00],'FontWeight','bold', ...
+                     'HorizontalAlignment','center','FontSize',10);
+            end
+        end
+
+        if phase == 3
+            vdir = -v_vec / (norm(v_vec)+1e-9);
+            for tr = 1:6
+                frac_tr  = tr/7;
+                dot_size = max(10, 150*(1-frac_tr)^2);
+                dot_col  = [1.0, max(0, 0.40*(1-frac_tr)), 0.0];
+                dot_alp  = max(0.05, 0.50*(1-frac_tr));
+                scatter(sat_x+vdir(1)*300*frac_tr/1000, ...
+                        sat_y+vdir(2)*300*frac_tr/1000, ...
+                        dot_size, dot_col,'filled','MarkerFaceAlpha',dot_alp);
+            end
+            text(sat_x+350, sat_y+350,'ATMOSPHERIC REENTRY', ...
+                 'Color',[1 0.45 0],'FontWeight','bold', ...
+                 'HorizontalAlignment','left','FontSize',10);
+        end
+
+        if alt < 50e3
+            text(0,-7500,'CUBESAT FALLING TOWARD EARTH', ...
+                 'Color','y','FontSize',14,'FontWeight','bold', ...
+                 'HorizontalAlignment','center');
+        end
+
+        px = -8300;
+
+        if phase == 3
+            alt_col = [1.00 0.55 0.00];
+        else
+            alt_col = [1.00 1.00 1.00];
+        end
+
+        if phase == 3
+            v_norm = min(max((v/1000 - 3.0) / 5.0, 0), 1);
+        else
+            v_norm = min(max((v/1000 - 7.5) / 3.5, 0), 1);
+        end
+        vel_col = [min(1,2*v_norm), min(1,2*(1-v_norm)), 0.0];
+
+        if A > A_after*0.90
+            area_col = [0.20 1.00 0.20];
+        elseif A > 1.0
+            area_col = [1.00 0.55 0.00];
+        else
+            area_col = [1.00 0.20 0.20];
+        end
+
+        text(px, 8500, sprintf('Altitude : %7.1f km',   alt/1000), ...
+             'Color',alt_col, 'FontSize',12,'FontName','Courier');
+        text(px, 7750, sprintf('Velocity : %7.3f km/s', v/1000),   ...
+             'Color',vel_col, 'FontSize',12,'FontName','Courier');
+        text(px, 7000, sprintf('Area     : %7.2f m^2',  A),        ...
+             'Color',area_col,'FontSize',12,'FontName','Courier');
+
+        text(px, 6200,'SAIL AREA:','Color','w','FontSize',9,'FontName','Courier');
+        bar_w = 1500; bar_h = 200;
+        rectangle('Position',[px, 5800, bar_w, bar_h], ...
+                  'FaceColor',[0.12 0.12 0.12],'EdgeColor','w','LineWidth',1);
+
+        bar_frac = deploy_factor;
+        if bar_frac > 0.005
+            if bar_frac > 0.5
+                bar_col = [0.0, 0.75*bar_frac, 0.0];
+            else
+                bar_col = [1.0-bar_frac, 0.35*bar_frac, 0.0];
+            end
+            rectangle('Position',[px, 5800, bar_w*bar_frac, bar_h], ...
+                      'FaceColor',bar_col,'EdgeColor','none');
+        end
+        text(px+bar_w/2, 5800+bar_h/2, sprintf('%.1f%%', bar_frac*100), ...
+             'Color','w','FontSize',9,'HorizontalAlignment','center', ...
+             'VerticalAlignment','middle','FontName','Courier');
+
+        xlim([-8500 8500]); ylim([-8500 8500]);
+        drawnow limitrate;
+    end
+end
+
+%% CLEAN ARRAYS:
+
+trajectory = trajectory(1:k_final, :);
+altitude   = altitude(1:k_final);
+time_log   = time_log(1:k_final);
+vel_log    = vel_log(1:k_final);
+area_log   = area_log(1:k_final);
+
+%% Final Display:
+
+disp('====================================================');
+disp(' DRAG SAIL DEORBIT SIMULATION COMPLETED            ');
+disp('====================================================');
+fprintf(' Stop reason       : Sail area = 0 at %g km\n',  area_zero_alt/1000);
+fprintf(' Total flight time : %.2f hours\n',               time_log(end)/3600);
+fprintf(' Final altitude    : %.2f km\n',                  altitude(end));
+fprintf(' Final velocity    : %.3f km/s\n',                vel_log(end));
+disp('====================================================');
+
+%% RK4 DERIVATIVE FUNCTION:
+
+function ds = deriv_fn(s, mu, Cd, A, mass, Re)
+    r_vec = [s(1); s(2)];
+    v_vec = [s(3); s(4)];
+    r     = norm(r_vec);
+    v     = norm(v_vec);
+    alt   = r - Re;
+
+    alt_c = max(alt, 0);
+    if alt > 150e3
+        rho = 8e-10 * exp(-(alt - 150e3) / 35000);
+    else
+        rho = 1.225 * exp(-alt_c / 7000);
+    end
+    rho = max(rho, 1e-12);
+
+    a_grav = -(mu / r^3) * r_vec;
+    a_drag = -0.5 * Cd * A * rho * v / mass * v_vec;
+
+    ds = [s(3); s(4); a_grav(1)+a_drag(1); a_grav(2)+a_drag(2)];
+end
